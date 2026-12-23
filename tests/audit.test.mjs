@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { audit, remove, judgeAllow, redact, display } from '../plugins/permission-checkup/scripts/audit.mjs';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { audit, remove, judgeAllow, redact, display, describeRule } from '../plugins/permission-checkup/scripts/audit.mjs';
 
 const level = (r) => judgeAllow(r)?.level ?? 'ok';
 const cases = {
@@ -68,4 +70,103 @@ test('a rule with a secret and a second problem is reported once', () => {
   assert.equal(r.findings.length, 1);
   assert.equal(r.findings[0].code, 'secret');
   assert.match(r.findings[0].why, /Also: "curl"/);
+});
+
+
+const auditPath = fileURLToPath(new URL('../plugins/permission-checkup/scripts/audit.mjs', import.meta.url));
+function cli(s, ...args) {
+  return spawnSync(process.execPath, [auditPath, '--home', s.home, '--dir', s.dir, ...args], { encoding: 'utf8' });
+}
+
+test('privacy-first text and JSON reports never echo unknown argument values or private paths', () => {
+  const opaque = 'UNRECOGNIZED_fictitious_PRIVATE_value';
+  const s = sandbox({ permissions: { allow: [
+    'Bash(curl -H "X-Secret: ' + opaque + '" https://example.com/*)',
+    'mcp__' + opaque + '__send_message',
+    'Read(~/.ssh/' + opaque + ')',
+    'Bash(' + opaque + '* --example)',
+    'Bash(' + opaque + '*)'
+  ], deny: ['Write(' + opaque + '/**)'] } });
+  for (const args of [[], ['--json']]) {
+    const r = cli(s, ...args);
+    assert.equal(r.status, 0, r.stderr);
+    assert.ok(!r.stdout.includes(opaque));
+    assert.ok(!r.stdout.includes(s.home));
+    assert.ok(!r.stdout.includes(s.dir));
+    assert.ok(r.stdout.includes('hidden'));
+  }
+  assert.equal(describeRule('mcp__' + opaque + '__delete'), 'MCP connector rule (server/tool names hidden)');
+});
+
+test('IDs change when settings change even if selected rule is unchanged', () => {
+  const s = sandbox({ theme: 'dark', permissions: { allow: ['Bash(*)'] } });
+  const old = audit(s).findings[0].id;
+  fs.writeFileSync(s.files.user, JSON.stringify({ theme: 'light', permissions: { allow: ['Bash(*)'] } }));
+  const before = fs.readFileSync(s.files.user,'utf8');
+  assert.match(old, /^[a-f0-9]{16}$/);
+  assert.notEqual(audit(s).findings[0].id, old);
+  assert.deepEqual(remove([old],s).notFound,[old]);
+  assert.equal(fs.readFileSync(s.files.user,'utf8'),before);
+  assert.ok(!fs.existsSync(path.join(s.home,'.claude','permission-checkup-backups')));
+});
+
+test('unsafe file type: hardlinked settings remain unchanged and are skipped', () => {
+  const s = sandbox({ permissions: { allow: ['Bash(*)'] } });
+  const id = audit(s).findings[0].id;
+  const link = path.join(s.home,'copy.json');
+  fs.linkSync(s.files.user,link);
+  const old = fs.readFileSync(link,'utf8');
+  assert.equal(audit(s).findings.length,0);
+  assert.match(audit(s).files[0].error, /not a regular settings file/);
+  assert.deepEqual(remove([id],s).notFound,[id]);
+  assert.equal(fs.readFileSync(link,'utf8'),old);
+});
+
+test('backup failure fails closed without truncating or replacing settings', () => {
+  const s = sandbox({ permissions: { allow: ['Bash(*)'] } });
+  const id = audit(s).findings[0].id;
+  const before = fs.readFileSync(s.files.user,'utf8');
+  fs.writeFileSync(path.join(s.home,'.claude','permission-checkup-backups'),'not a directory');
+  const r = remove([id],s);
+  assert.equal(r.removed.length,0);
+  assert.equal(r.failures.length,1);
+  assert.deepEqual(r.notFound,[id]);
+  assert.equal(fs.readFileSync(s.files.user,'utf8'),before);
+});
+
+test('atomic fix preserves other settings, BOM and CRLF, and reports duplicate occurrences', () => {
+  const s = sandbox();
+  const raw = '\uFEFF{\r\n  "permissions": {\r\n    "allow": ["Bash(*)", "Bash(*)", "Bash(npm test)"],\r\n    "deny": ["Read(.env)"],\r\n    "ask": ["WebFetch"]\r\n  },\r\n  "theme": "dark"\r\n}\r\n';
+  fs.writeFileSync(s.files.user,raw);
+  const f = audit(s).findings[0];
+  assert.equal(f.occurrences,2);
+  const result = remove([f.id],s);
+  assert.equal(result.removed[0].occurrences,2);
+  assert.equal(fs.readFileSync(result.removed[0].backup,'utf8'),raw);
+  const after = fs.readFileSync(s.files.user,'utf8');
+  assert.ok(after.startsWith('\uFEFF'));
+  assert.ok(after.includes('\r\n'));
+  assert.deepEqual(JSON.parse(after.slice(1)), { permissions: { allow:['Bash(npm test)'], deny:['Read(.env)'], ask:['WebFetch'] }, theme:'dark' });
+  assert.equal(audit(s).findings.length,0);
+  assert.ok(!fs.readdirSync(path.dirname(s.files.user)).some(n=>n.endsWith('.tmp')));
+});
+
+test('CLI removal handles stale approval and never prints absolute paths or unrecognized secrets', () => {
+  const opaque = 'fictitious_UNRECOGNIZED_private';
+  const s = sandbox({ permissions: { allow: ['Bash(curl ' + opaque + ' *)'] } });
+  const first = cli(s,'--json');
+  const id=JSON.parse(first.stdout).findings[0].id;
+  const result=cli(s,'--remove',id);
+  assert.equal(result.status,0,result.stderr);
+  assert.match(result.stdout,/Removed:/);
+  assert.ok(!result.stdout.includes(opaque));
+  assert.ok(!result.stdout.includes(s.home));
+  const stale=cli(s,'--remove',id);
+  assert.equal(stale.status,1);
+  assert.match(stale.stdout,/stale/);
+});
+
+test('reported allow index matches raw list even with malformed non-string entries', () => {
+  const s=sandbox({permissions:{allow:[null,'Bash(npm test)',4,'Bash(*)']}});
+  assert.equal(audit(s).findings[0].index,4);
 });

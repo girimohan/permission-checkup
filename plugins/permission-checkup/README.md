@@ -1,84 +1,81 @@
 # Permission Checkup
 
-Each time you choose "Yes, and don't ask again" in Claude Code, a permission rule can be saved.
-After a few months you may have dozens, and some allow far more than you meant. Permission
-Checkup lists the risky ones, explains each in plain language, and removes the ones you choose.
+Audit the saved approvals that accumulate as you use Claude Code. Permission Checkup
+runs a deterministic, dependency-free local Node.js checker. It flags common risky
+patterns, describes why they deserve review, and can remove selected approvals after
+explicit confirmation.
 
 ## Install
 
-```
-/plugin install permission-checkup --marketplace girimohan/permission-checkup
-```
-
-Needs Node.js 18 or later on your computer.
-
-## Commands
-
-- **`/permission-checkup:check`** reads your settings and reports risky rules. It changes nothing.
-- **`/permission-checkup:fix <id> <id>`** removes the rules you pick. It shows them first, waits
-  for your yes, and saves a backup.
-
-## Examples
-
-**1. A first checkup**
+Requires Node.js 18+.
 
 ```
-/permission-checkup:check
+/plugin marketplace add girimohan/permission-checkup
+/plugin install permission-checkup@permission-checkup
 ```
 
-Shows a table such as: `Bash(python *)`, critical, "python can run any code, so this allows
-almost anything", with an ID and a safer alternative.
+## Use
 
-**2. Remove two rules**
+- `/permission-checkup:check` scans saved rules and returns a read-only report.
+- `/permission-checkup:fix <id> <id>` previews selected findings, requests confirmation,
+  then removes only those allow entries. Duplicate identical rules in a file are removed together.
+- `/permission-checkup:fix` suggests high/critical findings, without changing anything until approved.
 
-```
-/permission-checkup:fix 3fa91c02 b7710e4d
-```
+### Example (synthetic data)
 
-Shows both rules, asks for a yes, removes them, and tells you where the backup is.
+| Risk | Safe summary | Settings scope | Why review it? |
+| --- | --- | --- | --- |
+| Critical | Bash(python; arguments hidden; wildcard present) | User settings | Broad interpreter approval |
+| High | Bash(git; arguments hidden; wildcard present) | Project settings | Unrestricted subcommands |
+| Medium | MCP connector rule (server/tool names hidden) | Local settings | Connector-wide permission |
 
-**3. Let it suggest what to remove**
+Use the displayed 16-character ID and entry number to identify a finding. If needed,
+inspect the exact rule in Claude's own /permissions UI; do not paste secret-bearing
+rules into the conversation. IDs are bound to the exact settings snapshot; a change
+requires a new check and fresh confirmation.
 
-```
-/permission-checkup:fix
-```
+## What it checks
 
-Suggests the critical and high findings, and removes nothing until you agree.
+Broad shell/interpreter approvals, wildcard patterns, sensitive file access,
+connector-wide or consequential actions, suspected stored credentials, duplicates,
+potentially ineffective path rules, wide additional directories and bypass mode.
 
-## What it looks for
+## Privacy and safety
 
-- Rules that allow any command, any program or any code
-- Broad tool rules such as `Bash(git *)`, and a `*` in the middle of a command
-- Deleting, publishing, deploying, admin and network commands
-- Passwords or keys saved inside a rule
-- Access to your whole computer, home folder or key folders
-- Connector rules that allow every tool or actions such as send and delete
-- Deny rules that look protective but do nothing, such as `Write(secrets/**)`
-- Permission prompts turned off by default, duplicates, and rules with no effect
+- Reads user settings in the Claude config directory and the project's .claude/settings.json
+  and .claude/settings.local.json, including the Git root when applicable.
+- No network calls, telemetry, account creation, API keys, or third-party dependencies.
+- Report output intentionally does not echo arbitrary arguments, file paths or unknown
+  tool names. Known program/subcommand labels are used for identification. The report
+  becomes part of the Claude conversation. Secret-pattern detection is heuristic.
+- Fix removes selected allow rules only, after confirmation, and never enables
+  permissions or changes deny/ask lists. It rejects stale snapshot IDs and avoids
+  symlink/hardlink settings files.
+- Creates a full local backup before same-directory atomic replacement. Backups may
+  contain sensitive data; do not share or commit them. On POSIX, the backup directory
+  must be private and backups are created with owner-only permissions. On Windows,
+  filesystem access control is inherited; keep your Claude config directory protected.
+- The script does not read conversation history or upload settings. The model sees only
+  the privacy-first report.
 
-## What it reads, runs, changes and sends
-
-- **Reads:** `~/.claude/settings.json` (or the folder in `CLAUDE_CONFIG_DIR`), and
-  `.claude/settings.json` and `.claude/settings.local.json` in your project.
-- **Runs:** one readable script, `scripts/audit.mjs`, with Node.js. It has no other dependencies.
-- **Changes:** only with `fix`, and only after your yes. It deletes entries from the `allow` list.
-  It never adds a rule or turns a protection off.
-- **Backups:** saved in `~/.claude/permission-checkup-backups/`. A backup is a full copy, so it
-  still holds any password that was in the file. Delete backups you no longer need.
-- **Sends:** the script makes no network calls. Its report becomes part of your Claude session,
-  like any command output. Passwords and keys it recognises are replaced with `[hidden]` first.
+See [Privacy policy](PRIVACY.md) for retention, data handling and support.
 
 ## Limits
 
-- It checks known risky patterns. A clean report is not a guarantee of safety.
-- Secret detection covers common formats and can miss unusual ones.
-- It does not check organization-managed settings, command-line flags, hooks or MCP servers.
-- A rule you remove can still be allowed by another settings file. Run the check again after a fix.
+This is a heuristic audit, not a complete security scanner or proof of effective permissions.
+It does not evaluate organization-managed settings, command-line flags, runtime sandboxing,
+plugins, hooks or MCP server implementations. Removing a saved approval may not affect
+permissions from other sources. Pattern semantics can change between Claude Code versions;
+consult Claude's current permission documentation. An incomplete scan is not a clean bill of health.
+
+Close other Claude sessions that might edit the same settings while applying a fix.
+Snapshot checks and atomic replacement minimize, but cannot eliminate, cross-process races.
+If a file is skipped or a write fails, rerun check after resolving the underlying issue.
+To restore a backup, close Claude and review the saved file locally before replacing
+the intended settings file. Restoration can re-enable old approvals; do not restore blindly.
 
 ## Support
 
 https://github.com/girimohan/permission-checkup/issues
 
-## License
-
-MIT
+MIT licensed.

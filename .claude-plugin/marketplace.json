@@ -1,12 +1,15 @@
 {
   "name": "permission-checkup",
   "description": "Find and remove risky permission rules in your Claude Code settings.",
-  "owner": { "name": "girimohan", "url": "https://github.com/girimohan" },
+  "owner": {
+    "name": "girimohan",
+    "url": "https://github.com/girimohan"
+  },
   "plugins": [
     {
       "name": "permission-checkup",
       "source": "./plugins/permission-checkup",
-      "description": "Finds risky permission rules in your Claude Code settings, explains them in plain language, and removes the ones you choose."
+      "description": "Audit risky Claude Code permission rules with privacy-first summaries and confirmed, backed-up removal of selected approvals."
     }
   ]
 }
