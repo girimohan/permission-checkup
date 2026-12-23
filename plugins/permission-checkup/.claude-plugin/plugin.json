@@ -1,0 +1,11 @@
+{
+  "name": "permission-checkup",
+  "displayName": "Permission Checkup",
+  "version": "0.1.0",
+  "description": "Finds risky permission rules in your Claude Code settings, explains them in plain language, and removes the ones you choose.",
+  "author": { "name": "girimohan", "url": "https://github.com/girimohan" },
+  "homepage": "https://github.com/girimohan/permission-checkup",
+  "repository": "https://github.com/girimohan/permission-checkup",
+  "license": "MIT",
+  "keywords": ["permissions", "security", "settings", "audit"]
+}
